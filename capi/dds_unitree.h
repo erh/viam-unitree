@@ -230,11 +230,26 @@ typedef struct {
     unitree_go_path_point_t path_point[10];
 } unitree_go_sport_mode_state_t;
 
+/* sensor_msgs::msg::dds_::Imu_, with the header and the vectors laid out
+   flat in field order. The quaternion is x, y, z, w. */
+typedef struct {
+    int32_t  stamp_sec;
+    uint32_t stamp_nanosec;
+    char    *frame_id;
+    double   orientation[4];
+    double   orientation_covariance[9];
+    double   angular_velocity[3];
+    double   angular_velocity_covariance[9];
+    double   linear_acceleration[3];
+    double   linear_acceleration_covariance[9];
+} unitree_sensor_imu_t;
+
 extern const dds_topic_descriptor_t unitree_request_desc;
 extern const dds_topic_descriptor_t unitree_response_desc;
 extern const dds_topic_descriptor_t unitree_pointcloud2_desc;
 extern const dds_topic_descriptor_t unitree_std_string_desc;
 extern const dds_topic_descriptor_t unitree_go_sport_mode_state_desc;
+extern const dds_topic_descriptor_t unitree_sensor_imu_desc;
 
 /* Initialize the DDS participant. Returns 0 on success. */
 int unitree_dds_init(int domain_id, const char *network_interface);
@@ -295,6 +310,12 @@ int unitree_dds_take_lowstate(dds_entity_t reader, int timeout_ms,
    Returns 0 on success; the caller can read out directly (no allocations). */
 int unitree_dds_take_sport_mode_state(dds_entity_t reader, int timeout_ms,
                                        unitree_go_sport_mode_state_t *out);
+
+/* Take the latest sensor_msgs Imu_ from a reader created with topic_type=4.
+   Returns 0 on success. frame_id is not copied and comes back NULL, so there
+   is nothing for the caller to free. */
+int unitree_dds_take_sensor_imu(dds_entity_t reader, int timeout_ms,
+                                unitree_sensor_imu_t *out);
 
 /* Take the latest BmsState_ from a reader created with topic_type=3.
    Returns 0 on success; the caller can read out directly (no allocations). */

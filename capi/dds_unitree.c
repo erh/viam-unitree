@@ -394,6 +394,47 @@ const dds_topic_descriptor_t unitree_go_sport_mode_state_desc = {
     .m_meta = ""
 };
 
+/* --- sensor_msgs::msg::dds_::Imu_ descriptor ---
+ *
+ * std_msgs Header (stamp, frame_id), then a Quaternion, a Vector3 and a
+ * Vector3, each followed by a 3x3 covariance, all of them doubles. The nested
+ * structs hold nothing but their members, so on the wire they are the members
+ * in order, and a flat struct reads the same bytes.
+ */
+static const uint32_t unitree_sensor_imu_ops[] = {
+    /*  0 */ DDS_OP_ADR | DDS_OP_TYPE_4BY | DDS_OP_FLAG_SGN,
+                offsetof(unitree_sensor_imu_t, stamp_sec),
+    /*  2 */ DDS_OP_ADR | DDS_OP_TYPE_4BY,
+                offsetof(unitree_sensor_imu_t, stamp_nanosec),
+    /*  4 */ DDS_OP_ADR | DDS_OP_TYPE_STR,
+                offsetof(unitree_sensor_imu_t, frame_id),
+    /*  6 */ DDS_OP_ADR | DDS_OP_TYPE_ARR | DDS_OP_SUBTYPE_8BY,
+                offsetof(unitree_sensor_imu_t, orientation), 4u,
+    /*  9 */ DDS_OP_ADR | DDS_OP_TYPE_ARR | DDS_OP_SUBTYPE_8BY,
+                offsetof(unitree_sensor_imu_t, orientation_covariance), 9u,
+    /* 12 */ DDS_OP_ADR | DDS_OP_TYPE_ARR | DDS_OP_SUBTYPE_8BY,
+                offsetof(unitree_sensor_imu_t, angular_velocity), 3u,
+    /* 15 */ DDS_OP_ADR | DDS_OP_TYPE_ARR | DDS_OP_SUBTYPE_8BY,
+                offsetof(unitree_sensor_imu_t, angular_velocity_covariance), 9u,
+    /* 18 */ DDS_OP_ADR | DDS_OP_TYPE_ARR | DDS_OP_SUBTYPE_8BY,
+                offsetof(unitree_sensor_imu_t, linear_acceleration), 3u,
+    /* 21 */ DDS_OP_ADR | DDS_OP_TYPE_ARR | DDS_OP_SUBTYPE_8BY,
+                offsetof(unitree_sensor_imu_t, linear_acceleration_covariance), 9u,
+    /* 24 */ DDS_OP_RTS
+};
+
+const dds_topic_descriptor_t unitree_sensor_imu_desc = {
+    .m_size = sizeof(unitree_sensor_imu_t),
+    .m_align = sizeof(double),
+    .m_flagset = DDS_TOPIC_NO_OPTIMIZE,
+    .m_nkeys = 0u,
+    .m_typename = "sensor_msgs::msg::dds_::Imu_",
+    .m_keys = NULL,
+    .m_nops = sizeof(unitree_sensor_imu_ops) / sizeof(uint32_t),
+    .m_ops = unitree_sensor_imu_ops,
+    .m_meta = ""
+};
+
 /* --- DDS infrastructure --- */
 
 static dds_entity_t g_participant = 0;
@@ -554,6 +595,7 @@ int unitree_dds_subscribe(const char *topic_name, int topic_type,
         case 1: desc = &unitree_hg_lowstate_desc; break;
         case 2: desc = &unitree_go_sport_mode_state_desc; break;
         case 3: desc = &unitree_hg_bmsstate_desc; break;
+        case 4: desc = &unitree_sensor_imu_desc; break;
         default: return -1;
     }
 
@@ -809,6 +851,37 @@ int unitree_dds_take_sport_mode_state(dds_entity_t reader, int timeout_ms,
     }
 
     memcpy(out, samples[0], sizeof(*out));
+    dds_return_loan(reader, samples, 1);
+    return 0;
+}
+
+int unitree_dds_take_sensor_imu(dds_entity_t reader, int timeout_ms,
+                                unitree_sensor_imu_t *out) {
+    void *samples[1] = { NULL };
+    dds_sample_info_t infos[1];
+
+    dds_duration_t timeout = DDS_MSECS(timeout_ms);
+    dds_entity_t ws = dds_create_waitset(g_participant);
+    dds_entity_t cond = dds_create_readcondition(reader, DDS_ANY_STATE);
+    dds_waitset_attach(ws, cond, 0);
+
+    dds_return_t rc = dds_waitset_wait(ws, NULL, 0, timeout);
+    dds_waitset_detach(ws, cond);
+    dds_delete(cond);
+    dds_delete(ws);
+
+    if (rc <= 0)
+        return -1;
+
+    rc = dds_take(reader, samples, infos, 1, 1);
+    if (rc <= 0 || !infos[0].valid_data) {
+        if (rc > 0) dds_return_loan(reader, samples, rc);
+        return -1;
+    }
+
+    /* The string belongs to the loan, so it does not go out with the copy. */
+    memcpy(out, samples[0], sizeof(*out));
+    out->frame_id = NULL;
     dds_return_loan(reader, samples, 1);
     return 0;
 }

@@ -65,6 +65,13 @@
       }
     },
     {
+      "name": "lidar-imu",
+      "api": "rdk:component:movement_sensor",
+      "model": "erh:viam-unitree:g1-lidar-imu",
+      "attributes": { "lidar": "lidar" },
+      "frame": { "parent": "lidar", "translation": { "x": 0, "y": 0, "z": 0 } }
+    },
+    {
       "name": "odometry",
       "api": "rdk:component:movement_sensor",
       "model": "erh:viam-unitree:g1-movementsensor",
