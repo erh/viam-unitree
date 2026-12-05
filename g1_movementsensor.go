@@ -15,7 +15,12 @@ import (
 	"go.viam.com/rdk/spatialmath"
 )
 
-var g1MovementSensorModel = resource.NewModel("erh", "viam-unitree", "g1-movementsensor")
+var (
+	g1MovementSensorModel = resource.NewModel("erh", "viam-unitree", "g1-movementsensor")
+	// a2MovementSensorModel reads the A2's sport state, which uses the same
+	// SportModeState type, on "rt/lf/sportmodestate" by default.
+	a2MovementSensorModel = resource.NewModel("erh", "viam-unitree", "a2-movementsensor")
+)
 
 // G1MovementSensorConfig configures the G1 odometer movementsensor.
 //
@@ -36,6 +41,14 @@ func init() {
 		resource.Registration[movementsensor.MovementSensor, *G1MovementSensorConfig]{
 			Constructor: newG1MovementSensor,
 		})
+	resource.RegisterComponent(movementsensor.API, a2MovementSensorModel,
+		resource.Registration[movementsensor.MovementSensor, *G1MovementSensorConfig]{
+			Constructor: newA2MovementSensor,
+		})
+}
+
+func newA2MovementSensor(ctx context.Context, deps resource.Dependencies, conf resource.Config, logger logging.Logger) (movementsensor.MovementSensor, error) {
+	return newMovementSensor(conf, logger, "rt/lf/sportmodestate", a2FsmName)
 }
 
 type g1MovementSensor struct {
@@ -44,11 +57,18 @@ type g1MovementSensor struct {
 
 	logger logging.Logger
 	odom   *OdometerClient
+	// modeName names SportModeState.mode in Readings; nil leaves it out (the
+	// G1 odometer doesn't fill it).
+	modeName func(int) string
 
 	mu sync.Mutex
 }
 
 func newG1MovementSensor(ctx context.Context, deps resource.Dependencies, conf resource.Config, logger logging.Logger) (movementsensor.MovementSensor, error) {
+	return newMovementSensor(conf, logger, "rt/odommodestate", nil)
+}
+
+func newMovementSensor(conf resource.Config, logger logging.Logger, defaultTopic string, modeName func(int) string) (movementsensor.MovementSensor, error) {
 	cfg, err := resource.NativeConfig[*G1MovementSensorConfig](conf)
 	if err != nil {
 		return nil, err
@@ -58,12 +78,12 @@ func newG1MovementSensor(ctx context.Context, deps resource.Dependencies, conf r
 	if cfg.NetworkInterface != "" {
 		networkInterface = cfg.NetworkInterface
 	}
-	topic := "rt/odommodestate"
+	topic := defaultTopic
 	if cfg.Topic != "" {
 		topic = cfg.Topic
 	}
 
-	logger.Infof("Initializing G1MovementSensor (interface=%s topic=%s)", networkInterface, topic)
+	logger.Infof("Initializing %s (interface=%s topic=%s)", conf.Model.Name, networkInterface, topic)
 
 	if err := InitDDS(0, networkInterface); err != nil {
 		return nil, fmt.Errorf("DDS init: %w", err)
@@ -75,11 +95,11 @@ func newG1MovementSensor(ctx context.Context, deps resource.Dependencies, conf r
 		return nil, fmt.Errorf("odometer subscribe: %w", err)
 	}
 
-	logger.Info("G1MovementSensor initialized")
 	return &g1MovementSensor{
-		Named:  conf.ResourceName().AsNamed(),
-		logger: logger,
-		odom:   odom,
+		Named:    conf.ResourceName().AsNamed(),
+		logger:   logger,
+		odom:     odom,
+		modeName: modeName,
 	}, nil
 }
 
@@ -210,6 +230,16 @@ func (s *g1MovementSensor) Readings(ctx context.Context, extra map[string]interf
 		"yaw":   float64(st.RPY[2]),
 	}
 	readings["yaw_speed_rad_s"] = float64(st.YawSpeed)
+	if s.modeName != nil {
+		readings["mode"] = float64(st.Mode)
+		readings["mode_name"] = s.modeName(int(st.Mode))
+		readings["progress"] = float64(st.Progress)
+		readings["gait_type"] = float64(st.GaitType)
+		readings["foot_force"] = []interface{}{
+			float64(st.FootForce[0]), float64(st.FootForce[1]),
+			float64(st.FootForce[2]), float64(st.FootForce[3]),
+		}
+	}
 	return readings, nil
 }
 

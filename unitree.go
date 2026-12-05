@@ -766,6 +766,10 @@ type OdomState struct {
 	Accel        [3]float32 // m/s^2
 	YawSpeed     float32    // body-frame yaw rate, rad/s
 	BodyHeight   float32
+	Mode         uint8 // sport FSM id (A2; the G1 odometer leaves it 0)
+	Progress     float32
+	GaitType     uint8
+	FootForce    [4]int16
 	ErrorCode    uint32
 	StampSec     int32
 	StampNanosec uint32
@@ -827,6 +831,9 @@ func (c *OdometerClient) poll() {
 		st := OdomState{
 			YawSpeed:     float32(raw.yaw_speed),
 			BodyHeight:   float32(raw.body_height),
+			Mode:         uint8(raw.mode),
+			Progress:     float32(raw.progress),
+			GaitType:     uint8(raw.gait_type),
 			ErrorCode:    uint32(raw.error_code),
 			StampSec:     int32(raw.stamp_sec),
 			StampNanosec: uint32(raw.stamp_nanosec),
@@ -840,6 +847,7 @@ func (c *OdometerClient) poll() {
 		}
 		for i := 0; i < 4; i++ {
 			st.Quaternion[i] = float32(raw.imu_state.quaternion[i])
+			st.FootForce[i] = int16(raw.foot_force[i])
 		}
 
 		c.mu.Lock()

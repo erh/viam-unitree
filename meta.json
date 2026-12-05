@@ -3,7 +3,7 @@
   "module_id": "erh:viam-unitree",
   "visibility": "public",
   "url": "https://github.com/erh/viam-unitree",
-  "description": "Viam module for the Unitree G1 humanoid robot",
+  "description": "Viam module for Unitree robots: the G1 humanoid and the A2 / A2-W quadruped",
   "applications": null,
   "markdown_link": "README.md",
   "models": [
@@ -56,6 +56,16 @@
       "api": "rdk:component:movement_sensor",
       "model": "erh:viam-unitree:g1-movementsensor",
       "description": "Movement sensor from the Unitree G1 odometer (position, velocity, orientation)"
+    },
+    {
+      "api": "rdk:component:base",
+      "model": "erh:viam-unitree:a2-base",
+      "description": "Base component for Unitree A2 / A2-W locomotion through the sport service"
+    },
+    {
+      "api": "rdk:component:movement_sensor",
+      "model": "erh:viam-unitree:a2-movementsensor",
+      "description": "Movement sensor from the Unitree A2 / A2-W sport state (position, velocity, orientation, FSM mode)"
     }
   ],
   "entrypoint": "bin/viam-unitree",

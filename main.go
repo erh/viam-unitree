@@ -1,4 +1,4 @@
-// Package main implements the viam-unitree module for the Unitree G1 humanoid robot.
+// Package main implements the viam-unitree module for Unitree robots: the G1 humanoid and the A2 / A2-W quadruped.
 package main
 
 import (
@@ -30,5 +30,7 @@ func main() {
 		resource.APIModel{API: movementsensor.API, Model: g1MovementSensorModel},
 		resource.APIModel{API: gripper.API, Model: g1HandModel},
 		resource.APIModel{API: audioout.API, Model: g1SpeakerModel},
+		resource.APIModel{API: base.API, Model: a2BaseModel},
+		resource.APIModel{API: movementsensor.API, Model: a2MovementSensorModel},
 	)
 }

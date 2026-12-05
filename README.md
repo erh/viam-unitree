@@ -1,8 +1,10 @@
 # Module viam-unitree
 
-Viam module for the Unitree G1 humanoid robot.
+Viam module for Unitree robots: the G1 humanoid and the A2 / A2-W quadruped.
 
 ## Models
+
+### G1
 
 - [`erh:viam-unitree:g1-base`](erh_viam-unitree_g1-base.md) - Base component for G1 locomotion (move, spin, velocity control)
 - [`erh:viam-unitree:g1-camera`](erh_viam-unitree_g1-camera.md) - Camera component for G1 video capture
@@ -15,6 +17,11 @@ Viam module for the Unitree G1 humanoid robot.
 - [`erh:viam-unitree:g1-movementsensor`](erh_viam-unitree_g1-movementsensor.md) - Odometer movement sensor (pose, velocity, orientation)
 - [`erh:viam-unitree:g1-hand`](erh_viam-unitree_g1-hand.md) - BrainCo Revo2 hand as a gripper: open, grab, named poses and per-finger control over RS485
 - [`erh:viam-unitree:g1-speaker`](erh_viam-unitree_g1-speaker.md) - Audio out through the speaker in the G1's head, plus volume and head light control
+
+### A2 / A2-W
+
+- [`erh:viam-unitree:a2-base`](erh_viam-unitree_a2-base.md) - Base component for A2 locomotion through the sport service (move, spin, velocity), plus stances, gaits, trajectories and tricks via DoCommand
+- [`erh:viam-unitree:a2-movementsensor`](erh_viam-unitree_a2-movementsensor.md) - Orientation, velocity, odometry and locomotion mode from the A2 sport state
 
 ## Example fragment
 
