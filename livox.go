@@ -33,6 +33,23 @@ const (
 	livoxMaxPoints      = 200000
 )
 
+// The Livox SDK is one per process, and the lidar component owns it. The
+// IMU inside the Mid-360 comes over the same SDK, so the g1-lidar-imu model
+// reads it through whichever client the lidar has started.
+var (
+	activeLivoxMu sync.Mutex
+	activeLivox   *LivoxClient
+)
+
+// currentLivox returns the client the lidar component started, or nil when
+// there is none, which is the case before the lidar is built, after it is
+// closed, and when it runs in DDS mode.
+func currentLivox() *LivoxClient {
+	activeLivoxMu.Lock()
+	defer activeLivoxMu.Unlock()
+	return activeLivox
+}
+
 // LivoxClient streams Mid-360 point clouds via Livox-SDK2 (no Unitree DDS).
 type LivoxClient struct {
 	mu           sync.Mutex
@@ -80,11 +97,47 @@ func NewLivoxClient(configPath, hostIP, lidarIP, model string, frameMs int, inve
 		return nil, fmt.Errorf("livox_mid360_start failed (rc=%d)", int(rc))
 	}
 
-	return &LivoxClient{
+	c := &LivoxClient{
 		invertMount: invertMount,
 		configPath:  path,
 		ownedConfig: owned,
-	}, nil
+	}
+	activeLivoxMu.Lock()
+	activeLivox = c
+	activeLivoxMu.Unlock()
+	return c, nil
+}
+
+// LatestIMU returns the newest sample from the Mid-360's built-in IMU and how
+// long ago it arrived. The angular velocity is in rad/s and the acceleration
+// in g, as the unit reports them, turned into the same frame as the point
+// cloud. It fails until the first sample has arrived.
+func (c *LivoxClient) LatestIMU() (gyro, acc r3.Vector, age time.Duration, err error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return r3.Vector{}, r3.Vector{}, 0, fmt.Errorf("livox client closed")
+	}
+	var g, a [3]C.float
+	var ageMs C.int64_t
+	if rc := C.livox_mid360_latest_imu(&g[0], &a[0], &ageMs); rc != 0 {
+		return r3.Vector{}, r3.Vector{}, 0, fmt.Errorf("no IMU data from the lidar yet (rc=%d)", int(rc))
+	}
+	gyro = mountCorrected(r3.Vector{X: float64(g[0]), Y: float64(g[1]), Z: float64(g[2])}, c.invertMount)
+	acc = mountCorrected(r3.Vector{X: float64(a[0]), Y: float64(a[1]), Z: float64(a[2])}, c.invertMount)
+	return gyro, acc, time.Duration(ageMs) * time.Millisecond, nil
+}
+
+// mountCorrected turns a vector from the lidar's own axes into the frame the
+// point cloud is published in. On the G1 the Mid-360 hangs upside down and
+// the cloud is turned half way round x, to (x, -y, -z). A rate or an
+// acceleration measured in the unit has to be turned the same way, or the
+// IMU and the cloud describe two different frames.
+func mountCorrected(v r3.Vector, invert bool) r3.Vector {
+	if !invert {
+		return v
+	}
+	return r3.Vector{X: v.X, Y: -v.Y, Z: -v.Z}
 }
 
 func writeLivoxConfig(hostIP, lidarIP, model string) (string, error) {
@@ -203,6 +256,11 @@ func (c *LivoxClient) Close() {
 		return
 	}
 	c.closed = true
+	activeLivoxMu.Lock()
+	if activeLivox == c {
+		activeLivox = nil
+	}
+	activeLivoxMu.Unlock()
 	C.livox_mid360_stop()
 	if c.ownedConfig && c.configPath != "" {
 		_ = os.Remove(c.configPath)

@@ -24,6 +24,8 @@ import (
 	"sync/atomic"
 	"time"
 	"unsafe"
+
+	"github.com/golang/geo/r3"
 )
 
 // Unitree G1 sport (loco) API IDs.
@@ -860,6 +862,114 @@ func (c *OdometerClient) Latest() (OdomState, error) {
 }
 
 func (c *OdometerClient) Close() {
+	c.mu.Lock()
+	if c.closed {
+		c.mu.Unlock()
+		return
+	}
+	c.closed = true
+	reader := c.reader
+	c.mu.Unlock()
+
+	close(c.stopCh)
+	c.wg.Wait()
+	C.unitree_dds_close_subscriber(reader)
+
+	c.mu.Lock()
+	c.reader = 0
+	c.mu.Unlock()
+}
+
+// LidarIMUState is one sample of a sensor_msgs Imu topic, as published.
+type LidarIMUState struct {
+	Gyro    r3.Vector // rad/s
+	Accel   r3.Vector // in the publisher's unit, which may be g or m/s^2
+	Arrived time.Time
+}
+
+// LidarIMUClient subscribes to a sensor_msgs Imu DDS topic and caches the
+// latest sample on a background poller, the same pattern as OdometerClient.
+// Unitree's lidar driver publishes the Mid-360's IMU this way.
+type LidarIMUClient struct {
+	mu     sync.Mutex
+	reader C.dds_entity_t
+	closed bool
+
+	latest  LidarIMUState
+	hasData atomic.Bool
+	stopCh  chan struct{}
+	wg      sync.WaitGroup
+}
+
+// NewLidarIMUClient subscribes to topic (e.g. "rt/utlidar/imu_livox_mid360")
+// and starts a background poller.
+func NewLidarIMUClient(topic string) (*LidarIMUClient, error) {
+	cTopic := C.CString(topic)
+	defer C.free(unsafe.Pointer(cTopic))
+
+	var reader C.dds_entity_t
+	rc := C.unitree_dds_subscribe(cTopic, 4 /* sensor_msgs Imu */, &reader)
+	if rc != 0 {
+		return nil, fmt.Errorf("subscribe to %q failed (rc=%d)", topic, rc)
+	}
+
+	c := &LidarIMUClient{
+		reader: reader,
+		stopCh: make(chan struct{}),
+	}
+	c.wg.Add(1)
+	go c.poll()
+	return c, nil
+}
+
+func (c *LidarIMUClient) poll() {
+	defer c.wg.Done()
+	ticker := time.NewTicker(2 * time.Millisecond) // the unit sends at 200Hz
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-c.stopCh:
+			return
+		case <-ticker.C:
+		}
+
+		var raw C.unitree_sensor_imu_t
+		if rc := C.unitree_dds_take_sensor_imu(c.reader, 0, &raw); rc != 0 {
+			continue
+		}
+		st := LidarIMUState{
+			Gyro: r3.Vector{
+				X: float64(raw.angular_velocity[0]),
+				Y: float64(raw.angular_velocity[1]),
+				Z: float64(raw.angular_velocity[2]),
+			},
+			Accel: r3.Vector{
+				X: float64(raw.linear_acceleration[0]),
+				Y: float64(raw.linear_acceleration[1]),
+				Z: float64(raw.linear_acceleration[2]),
+			},
+			Arrived: time.Now(),
+		}
+
+		c.mu.Lock()
+		c.latest = st
+		c.hasData.Store(true)
+		c.mu.Unlock()
+	}
+}
+
+// Latest returns the most recent sample.
+func (c *LidarIMUClient) Latest() (LidarIMUState, error) {
+	if !c.hasData.Load() {
+		return LidarIMUState{}, fmt.Errorf("no IMU data received yet")
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.latest, nil
+}
+
+func (c *LidarIMUClient) Close() {
 	c.mu.Lock()
 	if c.closed {
 		c.mu.Unlock()

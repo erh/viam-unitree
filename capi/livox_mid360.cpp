@@ -34,6 +34,12 @@ CloudBuf g_ready;
 bool g_have_ready = false;
 int64_t g_frame_start_ms = 0;
 
+// The newest IMU sample, guarded by g_mu like the cloud.
+float g_imu_gyro[3] = {0, 0, 0};
+float g_imu_acc[3] = {0, 0, 0};
+int64_t g_imu_ms = 0;
+bool g_have_imu = false;
+
 int64_t now_ms() {
   struct timespec ts;
   clock_gettime(CLOCK_MONOTONIC, &ts);
@@ -111,6 +117,29 @@ void PointCloudCallback(uint32_t /*handle*/, const uint8_t /*dev_type*/,
   pthread_mutex_unlock(&g_mu);
 }
 
+void ImuDataCallback(uint32_t /*handle*/, const uint8_t /*dev_type*/,
+                     LivoxLidarEthernetPacket *data, void * /*client_data*/) {
+  if (data == nullptr || data->dot_num == 0 ||
+      data->data_type != kLivoxLidarImuData) {
+    return;
+  }
+  const LivoxLidarImuRawPoint *p =
+      reinterpret_cast<const LivoxLidarImuRawPoint *>(data->data);
+
+  pthread_mutex_lock(&g_mu);
+  if (g_started) {
+    g_imu_gyro[0] = p->gyro_x;
+    g_imu_gyro[1] = p->gyro_y;
+    g_imu_gyro[2] = p->gyro_z;
+    g_imu_acc[0] = p->acc_x;
+    g_imu_acc[1] = p->acc_y;
+    g_imu_acc[2] = p->acc_z;
+    g_imu_ms = now_ms();
+    g_have_imu = true;
+  }
+  pthread_mutex_unlock(&g_mu);
+}
+
 void WorkModeCallback(livox_status /*status*/, uint32_t /*handle*/,
                       LivoxLidarAsyncControlResponse * /*response*/,
                       void * /*client_data*/) {}
@@ -122,6 +151,9 @@ void LidarInfoChangeCallback(const uint32_t handle, const LivoxLidarInfo *info,
   }
   // Bring the unit into Normal streaming mode (same as Livox quick start).
   SetLivoxLidarWorkMode(handle, kLivoxLidarNormal, WorkModeCallback, nullptr);
+  // IMU data can be switched off on the unit, so ask for it each time it
+  // connects rather than rely on how it was left.
+  EnableLivoxLidarImuData(handle, nullptr, nullptr);
 }
 
 } // namespace
@@ -158,6 +190,7 @@ extern "C" int livox_mid360_start(const char *config_path) {
   }
 
   SetLivoxLidarPointCloudCallBack(PointCloudCallback, nullptr);
+  SetLivoxLidarImuDataCallback(ImuDataCallback, nullptr);
   SetLivoxLidarInfoChangeCallback(LidarInfoChangeCallback, nullptr);
 
   if (!LivoxLidarSdkStart()) {
@@ -170,6 +203,7 @@ extern "C" int livox_mid360_start(const char *config_path) {
   g_ready.clear();
   g_have_ready = false;
   g_frame_start_ms = 0;
+  g_have_imu = false;
   g_started = true;
   pthread_mutex_unlock(&g_mu);
   return 0;
@@ -183,6 +217,7 @@ extern "C" void livox_mid360_stop(void) {
   }
   g_started = false;
   g_have_ready = false;
+  g_have_imu = false;
   g_accum.clear();
   g_ready.clear();
   pthread_cond_broadcast(&g_cv);
@@ -247,6 +282,31 @@ extern "C" int livox_mid360_take_cloud(float *xyz, uint8_t *intensity,
   *n_out = n;
   g_have_ready = false;
   g_ready.clear();
+  pthread_mutex_unlock(&g_mu);
+  return 0;
+}
+
+extern "C" int livox_mid360_latest_imu(float *gyro, float *acc,
+                                       int64_t *age_ms) {
+  if (gyro == nullptr || acc == nullptr) {
+    return -1;
+  }
+  pthread_mutex_lock(&g_mu);
+  if (!g_started) {
+    pthread_mutex_unlock(&g_mu);
+    return -2;
+  }
+  if (!g_have_imu) {
+    pthread_mutex_unlock(&g_mu);
+    return -3;
+  }
+  for (int i = 0; i < 3; i++) {
+    gyro[i] = g_imu_gyro[i];
+    acc[i] = g_imu_acc[i];
+  }
+  if (age_ms != nullptr) {
+    *age_ms = now_ms() - g_imu_ms;
+  }
   pthread_mutex_unlock(&g_mu);
   return 0;
 }
